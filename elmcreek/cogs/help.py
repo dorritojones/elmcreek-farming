@@ -1,4 +1,4 @@
-"""/help and the #help channel, built from the registered commands."""
+"""/help and the help channel, built from the registered commands."""
 import asyncio
 
 import discord
@@ -41,7 +41,10 @@ INTRO = ("**New here?** Run `/verify`, wait for approval, then a farm manager ca
          "team and staff commands. Staff means moderators and administrators.")
 
 
-CHANNEL = "help"
+# Discord shows text channel names in lower case, with hyphens for spaces.
+CHANNEL = "elm-creek-bot-help"
+OLD_CHANNEL = "help"
+TITLE = "# Elmcreek commands"
 ORDER = ("general", "verification", "farm", "bank", "equipment", "quarry", "sawmill",
          "contract", "promotion")
 
@@ -104,26 +107,37 @@ def message(command):
 
 
 def messages(commands):
-    intro = ("# Elmcreek commands\n" + INTRO + "\nIn the usage lines, `[brackets]` mean "
+    intro = (TITLE + "\n" + INTRO + "\nIn the usage lines, `[brackets]` mean "
              "optional. In `farm` fields, pick the farm from the list; examples use its number.")
     return [intro] + [message(c) for _, items in grouped(commands) for c in items]
 
 
+async def renamed_channel(guild):
+    """Find the #help channel an earlier version made, so it isn't left behind."""
+    channel = discord.utils.get(guild.text_channels, name=OLD_CHANNEL)
+    if channel:
+        async for m in channel.history(limit=1, oldest_first=True):
+            if m.author.id == guild.me.id and m.content.startswith(TITLE):
+                return channel
+    return None
+
+
 async def publish(guild, commands):
-    """Create or update #help. Edits its own earlier messages instead of reposting."""
+    """Create or update the help channel. Edits its own earlier messages instead of reposting."""
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(
             view_channel=True, read_message_history=True, send_messages=False),
         guild.me: discord.PermissionOverwrite(
             view_channel=True, read_message_history=True, send_messages=True),
     }
-    channel = discord.utils.get(guild.text_channels, name=CHANNEL)
+    channel = (discord.utils.get(guild.text_channels, name=CHANNEL)
+               or await renamed_channel(guild))
     settings = {"overwrites": overwrites, "topic": "Every bot command, with examples."}
     if channel is None:
         welcome = discord.utils.find(lambda c: "WELCOME" in c.name, guild.categories)
         channel = await guild.create_text_channel(CHANNEL, category=welcome, **settings)
     else:
-        await channel.edit(**settings)
+        await channel.edit(name=CHANNEL, **settings)
     old = [m async for m in channel.history(limit=None, oldest_first=True)
            if m.author.id == guild.me.id]
     wanted = messages(commands)
@@ -168,7 +182,7 @@ class Help(Cog):
         async with self.lock:
             return await publish(guild, self.bot.tree.get_commands())
 
-    @app_commands.command(name="helpchannel", description="Create or update the #help channel")
+    @app_commands.command(name="helpchannel", description="Create or update the Elm Creek Bot Help channel")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def helpchannel(self, interaction: discord.Interaction):
@@ -181,7 +195,7 @@ class Help(Cog):
             channel = await self.publish(interaction.guild)
         except discord.Forbidden:
             await interaction.followup.send(
-                "❌ I'm missing permissions to set up #help.", ephemeral=True)
+                "❌ I'm missing permissions to set up the help channel.", ephemeral=True)
             return
         await interaction.followup.send(f"✅ Updated {channel.mention}.", ephemeral=True)
 

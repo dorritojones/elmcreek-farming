@@ -69,10 +69,10 @@ async def check_publish(found):
             posted.remove(self)
 
     class Channel:
-        name = "help"
+        name = "elm-creek-bot-help"
 
-        async def edit(self, **_):
-            pass
+        async def edit(self, name=None, **_):
+            self.name = name or self.name
 
         async def send(self, content, **_):
             calls.append("send")
@@ -97,3 +97,8 @@ async def check_publish(found):
     posted.extend([Message("retired"), Message("someone else", author=2)])
     await publish(guild, found)
     assert calls == ["edit", "delete"] and posted[-1].content == "someone else"
+    # A channel from the earlier name is renamed, not duplicated.
+    guild.text_channels[0].name = "help"
+    calls.clear()
+    await publish(guild, found)
+    assert [c.name for c in guild.text_channels] == ["elm-creek-bot-help"] and calls == []
