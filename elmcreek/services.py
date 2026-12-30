@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from .models import (AuditLog, Employment, Equipment, EquipmentOwnership, Farm,
+from .models import (AuditLog, Contract, Employment, Equipment, EquipmentOwnership, Farm,
                      FarmAccount, ProductionReport, Transaction, Verification, now)
 
 POSITIONS = ("worker", "senior", "contractor")
@@ -234,6 +234,8 @@ async def close_farm(session, guild_id, farm_id, actor_id, is_admin):
         raise Refused("Withdraw or transfer the farm's money first.")
     if await list_equipment(session, farm.id):
         raise Refused("Transfer or retire the farm's equipment first.")
+    if await _has_unfinished_contracts(session, farm.id):
+        raise Refused("Finish or cancel the farm's contracts first.")
     jobs = await employees(session, farm.id)
     for job in jobs:
         _end(job, actor_id)
@@ -511,3 +513,141 @@ async def production(session, guild_id, site, farm_id, actor_id, is_admin, since
         .group_by(ProductionReport.material, ProductionReport.actor_id)
         .order_by(ProductionReport.material, ProductionReport.actor_id))
     return [(material, member, int(total)) for material, member, total in rows]
+
+
+# --- contracts --------------------------------------------------------------
+
+UNFINISHED = ("open", "accepted", "completed")
+
+
+async def _has_unfinished_contracts(session, farm_id):
+    """An offer nobody has accepted only holds up the farm that made it."""
+    return await session.scalar(select(Contract.id).where(or_(
+        (Contract.client_farm_id == farm_id) & Contract.status.in_(UNFINISHED),
+        (Contract.contractor_farm_id == farm_id) & Contract.status.in_(("accepted", "completed")),
+    )).limit(1)) is not None
+
+
+async def create_contract(session, guild_id, client_id, title, amount, details, contractor_id,
+                          actor_id, is_admin):
+    title = " ".join(title.split())
+    details = " ".join((details or "").split()) or None
+    if not 2 <= len(title) <= 80 or (details and len(details) > 500):
+        raise Refused("Titles need 2 to 80 characters and details at most 500.")
+    if not 0 < amount <= MAX_AMOUNT:
+        raise Refused("The amount must be a positive whole number.")
+    if client_id == contractor_id:
+        raise Refused("A farm can't hire itself.")
+    farms = await _lock_farms(session, guild_id, *{client_id, contractor_id} - {None})
+    await _managed_farm(session, guild_id, client_id, actor_id, is_admin)
+    if contractor_id is not None and farms[contractor_id].closed_at:
+        raise Refused("That farm is closed.")
+    contract = Contract(guild_id=guild_id, client_farm_id=client_id, title=title, amount=amount,
+                        details=details, contractor_farm_id=contractor_id, created_by=actor_id)
+    session.add(contract)
+    await session.flush()
+    audit(session, guild_id, actor_id, "contract.create", farm_id=client_id,
+          detail=f"#{contract.id} {amount}")
+    return contract
+
+
+def _contract_query(guild_id, contract_id):
+    return select(Contract).where(Contract.id == contract_id, Contract.guild_id == guild_id)
+
+
+async def _locked_contract(session, guild_id, contract_id, *also_lock):
+    """Lock the farms first, then the contract, so changes happen one at a time."""
+    query = _contract_query(guild_id, contract_id)
+    contract = await session.scalar(query)
+    if contract is None:
+        raise Refused("No contract with that ID.")
+    ids = {contract.client_farm_id, contract.contractor_farm_id, *also_lock} - {None}
+    await _lock_farms(session, guild_id, *ids)
+    return await session.scalar(query.with_for_update().execution_options(populate_existing=True))
+
+
+def _require_status(contract, *allowed):
+    if contract.status not in allowed:
+        raise Refused(f"That contract is {contract.status}.")
+
+
+async def accept_contract(session, guild_id, contract_id, farm_id, actor_id, is_admin):
+    contract = await _locked_contract(session, guild_id, contract_id, farm_id)
+    _require_status(contract, "open")
+    await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    if farm_id == contract.client_farm_id:
+        raise Refused("A farm can't accept its own contract.")
+    if contract.contractor_farm_id not in (None, farm_id):
+        raise Refused("That contract was offered to another farm.")
+    contract.contractor_farm_id, contract.status = farm_id, "accepted"
+    contract.accepted_at, contract.accepted_by = now(), actor_id
+    audit(session, guild_id, actor_id, "contract.accept", farm_id=farm_id,
+          detail=f"#{contract.id}")
+    return contract
+
+
+async def complete_contract(session, guild_id, contract_id, worker_id, actor_id, is_admin):
+    """The contractor's manager says it is done and who did it."""
+    contract = await _locked_contract(session, guild_id, contract_id)
+    _require_status(contract, "accepted")
+    await _managed_farm(session, guild_id, contract.contractor_farm_id, actor_id, is_admin)
+    job = await current_employment(session, guild_id, worker_id)
+    if not job or job.farm_id != contract.contractor_farm_id:
+        raise Refused("That member doesn't work at the farm doing this contract.")
+    contract.status, contract.worker_id = "completed", worker_id
+    contract.completed_at, contract.completed_by = now(), actor_id
+    audit(session, guild_id, actor_id, "contract.complete", worker_id,
+          contract.contractor_farm_id, f"#{contract.id}")
+    return contract
+
+
+async def pay_contract(session, guild_id, contract_id, actor_id, is_admin, request_id):
+    """The client pays, which also accepts the work."""
+    contract = await _locked_contract(session, guild_id, contract_id)
+    _require_status(contract, "completed")
+    payment = await transfer(session, guild_id, contract.client_farm_id,
+                             contract.contractor_farm_id, contract.amount,
+                             f"Contract #{contract.id}: {contract.title}", actor_id, is_admin,
+                             request_id)
+    contract.status, contract.transaction_id = "paid", payment.id
+    contract.closed_at, contract.closed_by = now(), actor_id
+    return contract
+
+
+async def cancel_contract(session, guild_id, contract_id, actor_id, is_admin):
+    contract = await _locked_contract(session, guild_id, contract_id)
+    _require_status(contract, *UNFINISHED)
+    if not is_admin:
+        _require_status(contract, "open")  # once accepted, only an administrator
+        await _managed_farm(session, guild_id, contract.client_farm_id, actor_id, is_admin)
+    contract.status, contract.closed_at, contract.closed_by = "cancelled", now(), actor_id
+    audit(session, guild_id, actor_id, "contract.cancel", farm_id=contract.client_farm_id,
+          detail=f"#{contract.id}")
+    return contract
+
+
+async def get_contract(session, guild_id, contract_id, actor_id, is_admin):
+    contract = await session.scalar(_contract_query(guild_id, contract_id))
+    if contract is None:
+        raise Refused("No contract with that ID.")
+    job = await current_employment(session, guild_id, actor_id)
+    involved = job and job.farm_id in (contract.client_farm_id, contract.contractor_farm_id)
+    if contract.status != "open" and not is_admin and not involved:
+        raise Refused("Only the two farms and administrators can see that contract.")
+    return contract
+
+
+async def open_contracts(session, guild_id):
+    return list(await session.scalars(select(Contract).where(
+        Contract.guild_id == guild_id, Contract.status == "open"
+    ).order_by(Contract.id.desc()).limit(20)))
+
+
+async def contract_history(session, guild_id, farm_id, actor_id, is_admin):
+    farm = await get_farm(session, guild_id, farm_id)
+    job = await current_employment(session, guild_id, actor_id)
+    if not is_admin and (not job or job.farm_id != farm.id):
+        raise Refused("Only this farm's people and administrators can see that.")
+    return list(await session.scalars(select(Contract).where(or_(
+        Contract.client_farm_id == farm.id, Contract.contractor_farm_id == farm.id
+    )).order_by(Contract.id.desc()).limit(15)))

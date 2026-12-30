@@ -170,3 +170,37 @@ class ProductionReport(Base):
     request_id: Mapped[int] = mapped_column(BigInteger, unique=True)
 
     __table_args__ = (CheckConstraint("quantity <> 0", name="ck_quantity_not_zero"),)
+
+
+class Contract(Base):
+    """A job one farm pays another to do: open -> accepted -> completed -> paid,
+    or cancelled."""
+
+    __tablename__ = "contracts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    client_farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id"), index=True)
+    # Set on creation to offer it to one farm, otherwise on acceptance.
+    contractor_farm_id: Mapped[int | None] = mapped_column(ForeignKey("farms.id"), index=True)
+    title: Mapped[str] = mapped_column(String(80))
+    details: Mapped[str | None] = mapped_column(String(500))
+    amount: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(10), default="open")
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    created_by: Mapped[int] = mapped_column(BigInteger)
+    accepted_at: Mapped[datetime | None]
+    accepted_by: Mapped[int | None] = mapped_column(BigInteger)
+    completed_at: Mapped[datetime | None]
+    completed_by: Mapped[int | None] = mapped_column(BigInteger)
+    worker_id: Mapped[int | None] = mapped_column(BigInteger, index=True)  # who did the job
+    closed_at: Mapped[datetime | None]  # paid or cancelled
+    closed_by: Mapped[int | None] = mapped_column(BigInteger)
+    transaction_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id"), unique=True)
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_contract_amount_positive"),
+        CheckConstraint("contractor_farm_id <> client_farm_id", name="ck_two_farms"),
+        CheckConstraint("status IN ('open','accepted','completed','paid','cancelled')",
+                        name="ck_contract_status"),
+    )

@@ -127,6 +127,11 @@ Run `/deploy_elmcreek` first so the roles exist.
 | `/bank balance`, `withdraw`, `transfer`, `history`, `statement` | That farm's manager, or administrators |
 | `/equipment register`, `transfer`, `assign`, `retire` | The owning farm's manager, or administrators |
 | `/equipment list` | That farm's people, or administrators |
+| `/contract create`, `pay` | The paying farm's manager, or administrators |
+| `/contract accept`, `complete` | The working farm's manager, or administrators |
+| `/contract cancel` | The paying farm's manager while open; administrators until paid |
+| `/contract list` | Everyone in the server |
+| `/contract status`, `history` | The farms involved, or administrators |
 | `/quarry report`, `/sawmill report` | That farm's manager, its staff in that division, or administrators |
 | `/quarry stock`, `production` (and the same for `/sawmill`) | That farm's people, or administrators |
 | `/quarry remove`, `/sawmill remove` | That farm's manager, or administrators |
@@ -140,7 +145,7 @@ New members get Guest automatically only with `ENABLE_MEMBERS_INTENT=true` and
 The template's Farm Manager role is server-wide, so every manager can see every
 private farm channel. Records and commands are separated by farm.
 
-Not built yet: contracts, automated promotions.
+Not built yet: automated promotions.
 
 Tests: `TEST_DATABASE_URL=postgresql+asyncpg://... pytest` against an empty
 database (it drops and recreates the tables).
