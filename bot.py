@@ -70,7 +70,9 @@ def ow(**kwargs):
 def with_bot(guild, overwrites):
     # Keep the bot able to see and manage what it hides from @everyone.
     return {**overwrites, guild.me: ow(
-        view_channel=True, connect=True, manage_channels=True
+        view_channel=True, read_message_history=True, send_messages=True,
+        manage_messages=True, manage_channels=True,
+        connect=True, speak=True, move_members=True
     )}
 
 async def ensure_category(guild, name, overwrites):
