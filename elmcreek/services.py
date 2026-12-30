@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from .models import (AuditLog, Employment, Equipment, EquipmentOwnership, Farm,
-                     FarmAccount, Transaction, Verification, now)
+                     FarmAccount, ProductionReport, Transaction, Verification, now)
 
 POSITIONS = ("worker", "senior", "contractor")
 DIVISIONS = ("crop", "livestock", "quarry", "sawmill", "transport", "maintenance")
@@ -436,3 +436,78 @@ async def retire_equipment(session, guild_id, equipment_id, actor_id, is_admin):
     audit(session, guild_id, actor_id, "equipment.retire", farm_id=item.farm_id,
           detail=f"#{item.id}")
     return item
+
+
+# --- quarry and sawmill -----------------------------------------------------
+
+SITES = ("quarry", "sawmill")
+MAX_QUANTITY = 1_000_000_000
+
+
+async def _site_farm(session, guild_id, farm_id, actor_id, is_admin, division=None):
+    """Return the locked farm if the actor works there. With a division, they
+    must also be its manager or assigned to that division."""
+    farm = await get_farm(session, guild_id, farm_id, lock=True)
+    if is_admin:
+        return farm
+    job = await current_employment(session, guild_id, actor_id)
+    if not job or job.farm_id != farm.id:
+        raise Refused("Only this farm's people and administrators can do that.")
+    if division and job.position != "manager" and job.division != division:
+        raise Refused(f"Only the farm manager and {division} division staff can report that.")
+    return farm
+
+
+async def stock(session, guild_id, site, farm_id, actor_id, is_admin):
+    """Return {material: quantity} for what the farm has at this site."""
+    await _site_farm(session, guild_id, farm_id, actor_id, is_admin)
+    return await _stock(session, site, farm_id)
+
+
+async def _stock(session, site, farm_id):
+    total = func.sum(ProductionReport.quantity)
+    rows = await session.execute(
+        select(ProductionReport.material, total)
+        .where(ProductionReport.farm_id == farm_id, ProductionReport.site == site)
+        .group_by(ProductionReport.material).having(total > 0)
+        .order_by(ProductionReport.material))
+    return {material: int(quantity) for material, quantity in rows}
+
+
+async def record_production(session, guild_id, site, farm_id, material, quantity, note,
+                            actor_id, is_admin, request_id):
+    """Add to stock, or take from it with a negative quantity."""
+    material = " ".join(material.split()).lower()
+    note = " ".join((note or "").split()) or None
+    if not 2 <= len(material) <= 40 or (note and len(note) > 200):
+        raise Refused("Material names need 2 to 40 characters and notes at most 200.")
+    if site not in SITES or not 0 < abs(quantity) <= MAX_QUANTITY:
+        raise Refused("Check the quantity.")
+    farm = await _site_farm(session, guild_id, farm_id, actor_id, is_admin, site)
+    if farm.closed_at:
+        raise Refused("That farm is closed.")
+    have = (await _stock(session, site, farm.id)).get(material, 0)
+    if quantity < 0:
+        await _managed_farm(session, guild_id, farm.id, actor_id, is_admin)
+        if have + quantity < 0:
+            raise Refused(f"Not enough stock. There is {have:,} of {material}.")
+    session.add(ProductionReport(guild_id=guild_id, farm_id=farm.id, site=site,
+                                 material=material, quantity=quantity, note=note,
+                                 actor_id=actor_id, request_id=request_id))
+    await _flush(session, "That report was already recorded.")
+    audit(session, guild_id, actor_id, f"{site}.{'report' if quantity > 0 else 'remove'}",
+          farm_id=farm.id, detail=f"{quantity} {material}")
+    return material, have + quantity
+
+
+async def production(session, guild_id, site, farm_id, actor_id, is_admin, since):
+    """Return (material, member, total produced) since the date."""
+    await _site_farm(session, guild_id, farm_id, actor_id, is_admin)
+    rows = await session.execute(
+        select(ProductionReport.material, ProductionReport.actor_id,
+               func.sum(ProductionReport.quantity))
+        .where(ProductionReport.farm_id == farm_id, ProductionReport.site == site,
+               ProductionReport.quantity > 0, ProductionReport.at >= since)
+        .group_by(ProductionReport.material, ProductionReport.actor_id)
+        .order_by(ProductionReport.material, ProductionReport.actor_id))
+    return [(material, member, int(total)) for material, member, total in rows]

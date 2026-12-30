@@ -150,3 +150,23 @@ class EquipmentOwnership(Base):
         Index("uq_current_owner", "equipment_id", unique=True,
               postgresql_where=text("ended_at IS NULL")),
     )
+
+
+class ProductionReport(Base):
+    """Append-only. Positive quantities were produced, negative ones removed
+    from stock. A farm's stock is the sum."""
+
+    __tablename__ = "production_reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id"), index=True)
+    site: Mapped[str] = mapped_column(String(10))
+    material: Mapped[str] = mapped_column(String(40))
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(200))
+    actor_id: Mapped[int] = mapped_column(BigInteger)
+    at: Mapped[datetime] = mapped_column(default=now)
+    request_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+
+    __table_args__ = (CheckConstraint("quantity <> 0", name="ck_quantity_not_zero"),)
