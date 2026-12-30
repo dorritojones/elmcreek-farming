@@ -359,6 +359,13 @@ async def deploy_elmcreek(interaction: discord.Interaction):
             content="✅ **Elmcreek deployment complete!** Roles, channels, and baseline permissions have been created or refreshed. Assign members to their farm/division roles and test access with a non-admin account."
         )
     except discord.Forbidden:
+        # Log the refused call and the bot's permissions so the cause is visible.
+        me = interaction.guild.me
+        log.exception(
+            "Deployment forbidden. Bot top role: %s. Bot permissions: %s",
+            me.top_role.name,
+            ", ".join(name for name, allowed in me.guild_permissions if allowed),
+        )
         await interaction.edit_original_response(
             content="❌ I’m missing permissions. Give my bot role **Manage Roles**, **Manage Channels**, **View Channels**, and **Send Messages**, and move the bot role above the roles it needs to manage."
         )
