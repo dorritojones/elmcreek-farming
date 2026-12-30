@@ -418,6 +418,7 @@ async def run_deployment(interaction, clean):
         await report(interaction, "🚜 Elmcreek deployment started. This can take a few minutes…")
         failed = await delete_existing(guild) if clean else []
         await deploy(guild)
+        await interaction.client.get_cog("Help").publish(guild)
         message = "✅ **Elmcreek deployment complete!** Assign members to their farm/division roles and test access with a non-admin account."
         if failed:
             message += "\n⚠️ Could not delete: " + ", ".join(failed)[:1500]
