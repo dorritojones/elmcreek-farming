@@ -122,6 +122,7 @@ Run `/deploy_elmcreek` first so the roles exist.
 | `/farm create`, `setmanager` | Administrators |
 | `/farm hire`, `promote`, `fire`, `close` | That farm's manager, or administrators |
 | `/farm employees` | That farm's people, or administrators |
+| `/help` | Everyone; lists every command and who can use it |
 | `/farm list`, `info` | Everyone in the server |
 | `/bank deposit` | Administrators (it creates new money) |
 | `/bank balance`, `withdraw`, `transfer`, `history`, `statement` | That farm's manager, or administrators |

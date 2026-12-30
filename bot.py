@@ -346,6 +346,7 @@ async def deploy(guild):
 
 class ElmcreekBot(commands.Bot):
     async def setup_hook(self):
+        await self.load_extension("elmcreek.cogs.help")
         url = config.database_url()
         if url:
             self.engine = create_async_engine(url, pool_pre_ping=True)
