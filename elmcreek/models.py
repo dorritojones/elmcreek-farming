@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -81,3 +81,72 @@ class AuditLog(Base):
     target_id: Mapped[int | None] = mapped_column(BigInteger)
     farm_id: Mapped[int | None] = mapped_column(ForeignKey("farms.id"))
     detail: Mapped[str | None] = mapped_column(String(200))
+
+
+class FarmAccount(Base):
+    __tablename__ = "farm_accounts"
+
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id"), primary_key=True)
+    balance: Mapped[int] = mapped_column(BigInteger, default=0)
+
+    __table_args__ = (CheckConstraint("balance >= 0", name="ck_balance_not_negative"),)
+
+
+class Transaction(Base):
+    """Append-only. Money comes from nowhere (deposit), goes nowhere (withdraw)
+    or moves between farms (transfer)."""
+
+    __tablename__ = "transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(10))
+    from_farm_id: Mapped[int | None] = mapped_column(ForeignKey("farms.id"), index=True)
+    to_farm_id: Mapped[int | None] = mapped_column(ForeignKey("farms.id"), index=True)
+    amount: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(200))
+    actor_id: Mapped[int] = mapped_column(BigInteger)
+    at: Mapped[datetime] = mapped_column(default=now)
+    request_id: Mapped[int] = mapped_column(BigInteger, unique=True)  # one per Discord command
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_amount_positive"),
+        CheckConstraint("from_farm_id IS NOT NULL OR to_farm_id IS NOT NULL",
+                        name="ck_has_a_farm"),
+    )
+
+
+class Equipment(Base):
+    __tablename__ = "equipment"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str] = mapped_column(String(30))
+    operator_id: Mapped[int | None] = mapped_column(BigInteger)
+    purchase_value: Mapped[int] = mapped_column(BigInteger)
+    condition: Mapped[str] = mapped_column(String(10))
+    registered_at: Mapped[datetime] = mapped_column(default=now)
+    registered_by: Mapped[int] = mapped_column(BigInteger)
+    retired_at: Mapped[datetime | None]
+    retired_by: Mapped[int | None] = mapped_column(BigInteger)
+
+    __table_args__ = (CheckConstraint("purchase_value >= 0", name="ck_value_not_negative"),)
+
+
+class EquipmentOwnership(Base):
+    __tablename__ = "equipment_ownership"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id"))
+    started_at: Mapped[datetime] = mapped_column(default=now)
+    started_by: Mapped[int] = mapped_column(BigInteger)
+    ended_at: Mapped[datetime | None]
+    ended_by: Mapped[int | None] = mapped_column(BigInteger)
+
+    __table_args__ = (
+        Index("uq_current_owner", "equipment_id", unique=True,
+              postgresql_where=text("ended_at IS NULL")),
+    )

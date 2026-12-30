@@ -4,7 +4,7 @@ from discord.app_commands import Choice
 
 from .. import roles, services
 from ..services import Refused
-from .common import Cog, confirm, reply
+from .common import Cog, confirm, farm_choices, reply, who
 
 POSITIONS = [Choice(name=n, value=v) for n, v in
              (("Farm Worker", "worker"), ("Senior Operator", "senior"), ("Contractor", "contractor"))]
@@ -15,21 +15,12 @@ DIVISIONS = [Choice(name=roles.DIVISION_ROLES[v].split(" ", 1)[1], value=v)
 class Farms(Cog):
     group = app_commands.Group(name="farm", description="Farms and employees", guild_only=True)
 
-    async def farm_choices(self, interaction, current: str):
-        async with self.bot.sessions() as session:
-            farms = await services.list_farms(session, interaction.guild_id)
-        return [Choice(name=f"#{f.id} {f.name}", value=f.id) for f in farms
-                if current.lower() in f"#{f.id} {f.name}".lower()][:25]
-
-    def _who(self, interaction):
-        return interaction.user.id, roles.is_admin(interaction.user)
-
     @group.command(description="Create a farm and name its manager (administrators)")
     async def create(self, interaction: discord.Interaction, name: str, manager: discord.Member):
         if manager.bot:
             raise Refused("A bot can't manage a farm.")
         await interaction.response.defer(ephemeral=True)
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions.begin() as session:
             farm = await services.create_farm(
                 session, interaction.guild_id, name, manager.id, actor, admin)
@@ -61,7 +52,7 @@ class Farms(Cog):
     @group.command(description="List who works at a farm")
     @app_commands.autocomplete(farm=farm_choices)
     async def employees(self, interaction: discord.Interaction, farm: int):
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions() as session:
             record = await services.get_farm(session, interaction.guild_id, farm)
             jobs = await services.employees(session, record.id)
@@ -79,7 +70,7 @@ class Farms(Cog):
         if member.bot:
             raise Refused("Bots can't be hired.")
         await interaction.response.defer(ephemeral=True)
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions.begin() as session:
             await services.hire(session, interaction.guild_id, farm, member.id, actor, admin,
                                 position, division)
@@ -94,7 +85,7 @@ class Farms(Cog):
     async def promote(self, interaction: discord.Interaction, farm: int, member: discord.Member,
                       position: str, division: str | None = None):
         await interaction.response.defer(ephemeral=True)
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions.begin() as session:
             old = await services.promote(session, interaction.guild_id, farm, member.id,
                                          actor, admin, position, division)
@@ -110,7 +101,7 @@ class Farms(Cog):
     async def fire(self, interaction: discord.Interaction, farm: int, member: discord.Member):
         if not await confirm(interaction, f"End {member.mention}'s job at farm #{farm}?"):
             return
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions.begin() as session:
             job = await services.fire(session, interaction.guild_id, farm, member.id,
                                       actor, admin)
@@ -126,7 +117,7 @@ class Farms(Cog):
             raise Refused("A bot can't manage a farm.")
         if not await confirm(interaction, f"Make {member.mention} manager of farm #{farm}?"):
             return
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions.begin() as session:
             before = roles.job_roles(await services.current_employment(
                 session, interaction.guild_id, member.id))
@@ -146,7 +137,7 @@ class Farms(Cog):
     async def close(self, interaction: discord.Interaction, farm: int):
         if not await confirm(interaction, f"Close farm #{farm} and end every job there?"):
             return
-        actor, admin = self._who(interaction)
+        actor, admin = who(interaction)
         async with self.bot.sessions.begin() as session:
             jobs = await services.close_farm(session, interaction.guild_id, farm, actor, admin)
             removals = [(j.user_id, roles.job_roles(j)) for j in jobs]

@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from .. import roles, services
 from ..services import Refused
 
 log = logging.getLogger("elmcreek")
@@ -31,6 +32,17 @@ class Cog(commands.Cog):
             return
         log.error("Command failed", exc_info=cause)
         await reply(interaction, "❌ Something went wrong. Check the bot logs.")
+
+
+def who(interaction):
+    return interaction.user.id, roles.is_admin(interaction.user)
+
+
+async def farm_choices(interaction, current: str):
+    async with interaction.client.sessions() as session:
+        farms = await services.list_farms(session, interaction.guild_id)
+    return [app_commands.Choice(name=f"#{f.id} {f.name}", value=f.id) for f in farms
+            if current.lower() in f"#{f.id} {f.name}".lower()][:25]
 
 
 class Confirm(discord.ui.View):

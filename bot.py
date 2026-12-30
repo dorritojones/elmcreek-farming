@@ -352,6 +352,8 @@ class ElmcreekBot(commands.Bot):
             self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
             await self.load_extension("elmcreek.cogs.verification")
             await self.load_extension("elmcreek.cogs.farms")
+            await self.load_extension("elmcreek.cogs.bank")
+            await self.load_extension("elmcreek.cogs.equipment")
         else:
             log.warning("No database configured: only /deploy_elmcreek is available.")
         await self.tree.sync()

@@ -3,13 +3,17 @@
 Every function runs inside the caller's transaction and raises Refused with a
 message that is safe to show to the member.
 """
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from .models import AuditLog, Employment, Farm, Verification, now
+from .models import (AuditLog, Employment, Equipment, EquipmentOwnership, Farm,
+                     FarmAccount, Transaction, Verification, now)
 
 POSITIONS = ("worker", "senior", "contractor")
 DIVISIONS = ("crop", "livestock", "quarry", "sawmill", "transport", "maintenance")
+CONDITIONS = ("new", "good", "fair", "poor", "broken")
+MAX_AMOUNT = 1_000_000_000_000
 
 
 class Refused(Exception):
@@ -198,6 +202,9 @@ async def fire(session, guild_id, farm_id, user_id, actor_id, is_admin):
     farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
     job = await _job_at(session, farm, user_id)
     _end(job, actor_id)
+    await session.execute(update(Equipment).where(
+        Equipment.farm_id == farm.id, Equipment.operator_id == user_id
+    ).values(operator_id=None))
     audit(session, guild_id, actor_id, "employee.fire", user_id, farm.id)
     return job
 
@@ -222,9 +229,210 @@ async def promote(session, guild_id, farm_id, user_id, actor_id, is_admin, posit
 async def close_farm(session, guild_id, farm_id, actor_id, is_admin):
     """Archive a farm and end all its jobs. Returns the ended jobs."""
     farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    account = await _account(session, farm.id)
+    if account.balance:
+        raise Refused("Withdraw or transfer the farm's money first.")
+    if await list_equipment(session, farm.id):
+        raise Refused("Transfer or retire the farm's equipment first.")
     jobs = await employees(session, farm.id)
     for job in jobs:
         _end(job, actor_id)
     farm.closed_at, farm.closed_by = now(), actor_id
     audit(session, guild_id, actor_id, "farm.close", farm_id=farm.id)
     return jobs
+
+
+# --- banking ----------------------------------------------------------------
+
+async def _account(session, farm_id):
+    """Return the farm's account, locked until the transaction ends."""
+    await session.execute(insert(FarmAccount).values(
+        farm_id=farm_id, balance=0).on_conflict_do_nothing())
+    return await session.scalar(select(FarmAccount).where(
+        FarmAccount.farm_id == farm_id).with_for_update())
+
+
+def _check_money(amount, reason):
+    if not 0 < amount <= MAX_AMOUNT:
+        raise Refused("The amount must be a positive whole number.")
+    reason = " ".join(reason.split())
+    if not 1 <= len(reason) <= 200:
+        raise Refused("Give a reason of up to 200 characters.")
+    return reason
+
+
+async def _lock_farms(session, guild_id, *farm_ids):
+    """Lock in ID order, so two opposite transfers can't deadlock."""
+    return {i: await get_farm(session, guild_id, i, lock=True) for i in sorted(farm_ids)}
+
+
+async def _record(session, **values):
+    transaction = Transaction(**values)
+    session.add(transaction)
+    await _flush(session, "That payment was already made.")
+    audit(session, transaction.guild_id, transaction.actor_id, f"bank.{transaction.kind}",
+          farm_id=transaction.from_farm_id or transaction.to_farm_id,
+          detail=f"#{transaction.id} {transaction.amount}")
+    return transaction
+
+
+async def deposit(session, guild_id, farm_id, amount, reason, actor_id, is_admin, request_id):
+    """Puts new money into the economy, so administrators only."""
+    if not is_admin:
+        raise Refused("Only an administrator can deposit money.")
+    reason = _check_money(amount, reason)
+    farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    account = await _account(session, farm.id)
+    account.balance += amount
+    return await _record(session, guild_id=guild_id, kind="deposit", to_farm_id=farm.id,
+                         amount=amount, reason=reason, actor_id=actor_id,
+                         request_id=request_id)
+
+
+def _take(account, amount):
+    if account.balance < amount:
+        raise Refused(f"Not enough money. The balance is ${account.balance:,}.")
+    account.balance -= amount
+
+
+async def withdraw(session, guild_id, farm_id, amount, reason, actor_id, is_admin, request_id):
+    reason = _check_money(amount, reason)
+    farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    _take(await _account(session, farm.id), amount)
+    return await _record(session, guild_id=guild_id, kind="withdraw", from_farm_id=farm.id,
+                         amount=amount, reason=reason, actor_id=actor_id,
+                         request_id=request_id)
+
+
+async def transfer(session, guild_id, from_id, to_id, amount, reason, actor_id, is_admin,
+                   request_id):
+    reason = _check_money(amount, reason)
+    if from_id == to_id:
+        raise Refused("Pick a different farm to pay.")
+    farms = await _lock_farms(session, guild_id, from_id, to_id)
+    await _managed_farm(session, guild_id, from_id, actor_id, is_admin)
+    if farms[to_id].closed_at:
+        raise Refused("The receiving farm is closed.")
+    accounts = {i: await _account(session, i) for i in sorted((from_id, to_id))}
+    _take(accounts[from_id], amount)
+    accounts[to_id].balance += amount
+    return await _record(session, guild_id=guild_id, kind="transfer", from_farm_id=from_id,
+                         to_farm_id=to_id, amount=amount, reason=reason, actor_id=actor_id,
+                         request_id=request_id)
+
+
+async def balance(session, guild_id, farm_id, actor_id, is_admin):
+    farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    return (await _account(session, farm.id)).balance
+
+
+def _involves(farm_id):
+    return or_(Transaction.from_farm_id == farm_id, Transaction.to_farm_id == farm_id)
+
+
+async def history(session, guild_id, farm_id, actor_id, is_admin, limit=10):
+    farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    return list(await session.scalars(select(Transaction).where(_involves(farm.id))
+                                      .order_by(Transaction.id.desc()).limit(limit)))
+
+
+async def statement(session, guild_id, farm_id, actor_id, is_admin, since):
+    """Return (opening, transactions since the date, closing)."""
+    farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    closing = (await _account(session, farm.id)).balance
+    rows = list(await session.scalars(select(Transaction).where(
+        _involves(farm.id), Transaction.at >= since).order_by(Transaction.id)))
+    change = sum(r.amount if r.to_farm_id == farm.id else -r.amount for r in rows)
+    return closing - change, rows, closing
+
+
+# --- equipment --------------------------------------------------------------
+
+async def list_equipment(session, farm_id):
+    return list(await session.scalars(select(Equipment).where(
+        Equipment.farm_id == farm_id, Equipment.retired_at.is_(None)
+    ).order_by(Equipment.id)))
+
+
+async def farm_equipment(session, guild_id, farm_id, actor_id, is_admin):
+    farm = await get_farm(session, guild_id, farm_id)
+    job = await current_employment(session, guild_id, actor_id)
+    if not is_admin and (not job or job.farm_id != farm.id):
+        raise Refused("Only this farm's people and administrators can see that.")
+    return await list_equipment(session, farm.id)
+
+
+async def _owned(session, guild_id, equipment_id, actor_id, is_admin, *also_lock):
+    """Lock an item and the farms involved, and check the actor may change it."""
+    query = select(Equipment).where(Equipment.id == equipment_id, Equipment.guild_id == guild_id)
+    item = await session.scalar(query)
+    if item is None:
+        raise Refused("No equipment with that ID.")
+    owner = item.farm_id
+    farms = await _lock_farms(session, guild_id, *{owner, *also_lock})
+    item = await session.scalar(query.with_for_update().execution_options(populate_existing=True))
+    if item.farm_id != owner:
+        raise Refused("That equipment just changed owner. Try again.")
+    if item.retired_at:
+        raise Refused("That equipment is retired.")
+    await _managed_farm(session, guild_id, owner, actor_id, is_admin)
+    return item, farms
+
+
+async def register_equipment(session, guild_id, farm_id, name, kind, value, condition,
+                             actor_id, is_admin):
+    name, kind = " ".join(name.split()), " ".join(kind.split())
+    if not 2 <= len(name) <= 60 or not 2 <= len(kind) <= 30:
+        raise Refused("Names need 2 to 60 characters and types 2 to 30.")
+    if not 0 <= value <= MAX_AMOUNT or condition not in CONDITIONS:
+        raise Refused("Check the value and condition.")
+    farm = await _managed_farm(session, guild_id, farm_id, actor_id, is_admin)
+    item = Equipment(guild_id=guild_id, farm_id=farm.id, name=name, kind=kind,
+                     purchase_value=value, condition=condition, registered_by=actor_id)
+    session.add(item)
+    await session.flush()
+    session.add(EquipmentOwnership(equipment_id=item.id, farm_id=farm.id, started_by=actor_id))
+    audit(session, guild_id, actor_id, "equipment.register", farm_id=farm.id,
+          detail=f"#{item.id} {name}")
+    return item
+
+
+async def transfer_equipment(session, guild_id, equipment_id, to_id, actor_id, is_admin):
+    """Changes the owner only. Pay for it with a bank transfer."""
+    item, farms = await _owned(session, guild_id, equipment_id, actor_id, is_admin, to_id)
+    if item.farm_id == to_id:
+        raise Refused("That farm already owns it.")
+    if farms[to_id].closed_at:
+        raise Refused("The receiving farm is closed.")
+    old = await session.scalar(select(EquipmentOwnership).where(
+        EquipmentOwnership.equipment_id == item.id, EquipmentOwnership.ended_at.is_(None)))
+    _end(old, actor_id)
+    await session.flush()
+    session.add(EquipmentOwnership(equipment_id=item.id, farm_id=to_id, started_by=actor_id))
+    audit(session, guild_id, actor_id, "equipment.transfer", farm_id=item.farm_id,
+          detail=f"#{item.id} to farm #{to_id}")
+    item.farm_id, item.operator_id = to_id, None
+    return item
+
+
+async def assign_equipment(session, guild_id, equipment_id, user_id, actor_id, is_admin):
+    """Pass user_id=None to unassign."""
+    item, _ = await _owned(session, guild_id, equipment_id, actor_id, is_admin)
+    if user_id is not None:
+        job = await current_employment(session, guild_id, user_id)
+        if not job or job.farm_id != item.farm_id:
+            raise Refused("That member doesn't work at the farm that owns it.")
+    item.operator_id = user_id
+    audit(session, guild_id, actor_id, "equipment.assign", user_id, item.farm_id, f"#{item.id}")
+    return item
+
+
+async def retire_equipment(session, guild_id, equipment_id, actor_id, is_admin):
+    item, _ = await _owned(session, guild_id, equipment_id, actor_id, is_admin)
+    item.retired_at, item.retired_by, item.operator_id = now(), actor_id, None
+    old = await session.scalar(select(EquipmentOwnership).where(
+        EquipmentOwnership.equipment_id == item.id, EquipmentOwnership.ended_at.is_(None)))
+    _end(old, actor_id)
+    audit(session, guild_id, actor_id, "equipment.retire", farm_id=item.farm_id,
+          detail=f"#{item.id}")
+    return item
