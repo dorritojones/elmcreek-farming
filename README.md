@@ -11,6 +11,8 @@ A Discord bot that builds the FS25 Elmcreek Farming Community layout in an exist
 - Four starter private farm channels (Alpha, Bravo, Charlie, Delta)
 - Guest role assignment for existing non-owner members who do not already have a community role
 
+If the server already has channels, the command asks whether to keep them or delete them first. Deleting needs the server owner or an administrator, asks for a second confirmation, and permanently removes messages. Roles are never deleted.
+
 The `/deploy_elmcreek` command is safe to rerun: it reuses matching role/channel names and refreshes the category and configured channel permissions.
 
 ## Requirements

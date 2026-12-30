@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 import discord
@@ -347,35 +348,144 @@ bot = ElmcreekBot(command_prefix="!", intents=intents)
 async def on_ready():
     log.info("Logged in as %s", bot.user)
 
-@bot.tree.command(name="deploy_elmcreek", description="Create or refresh the Elmcreek Farming Community layout.")
-@app_commands.guild_only()
-@app_commands.checks.has_permissions(manage_guild=True)
-async def deploy_elmcreek(interaction: discord.Interaction):
-    await interaction.response.send_message(
-        "🚜 Elmcreek deployment started. I’m creating roles, categories, channels, and permissions…",
-        ephemeral=True
-    )
+# The permissions in the invite link. A clean deployment checks them before
+# deleting anything, so a missing one can't leave the server empty.
+REQUIRED_PERMISSIONS = discord.Permissions(1108524215478)
+running = set()  # guild ids with a deployment in progress
+
+def deletable(guild):
+    # Community servers don't allow these two to be deleted.
+    keep = {c.id for c in (guild.rules_channel, guild.public_updates_channel) if c}
+    channels = [c for c in guild.channels if c.id not in keep]
+    # Categories last.
+    return sorted(channels, key=lambda c: isinstance(c, discord.CategoryChannel))
+
+async def delete_existing(guild):
+    deleted, failed = [], []
+    for channel in deletable(guild):
+        try:
+            await channel.delete(reason="Elmcreek clean deployment")
+            deleted.append(channel.id)
+        except discord.NotFound:
+            deleted.append(channel.id)
+        except discord.HTTPException:
+            log.exception("Could not delete channel %s", channel.name)
+            failed.append(channel.name)
+    # deploy() matches channels by name, so wait for the cache to drop these.
+    for _ in range(60):
+        if not any(guild.get_channel(i) for i in deleted):
+            return failed
+        await asyncio.sleep(0.5)
+    raise RuntimeError("Deleted channels are still cached. Run the command again.")
+
+async def report(interaction, content):
     try:
-        await deploy(interaction.guild)
-        await interaction.edit_original_response(
-            content="✅ **Elmcreek deployment complete!** Roles, channels, and baseline permissions have been created or refreshed. Assign members to their farm/division roles and test access with a non-admin account."
-        )
+        await interaction.edit_original_response(content=content, view=None)
+    except discord.HTTPException:
+        # The channel the command was run in may have been deleted.
+        try:
+            await interaction.user.send(content)
+        except discord.HTTPException:
+            log.warning("Could not report to %s: %s", interaction.user, content)
+
+async def run_deployment(interaction, clean):
+    guild = interaction.guild
+    if guild.id in running:
+        await report(interaction, "A deployment is already running in this server.")
+        return
+    running.add(guild.id)
+    try:
+        await report(interaction, "🚜 Elmcreek deployment started. This can take a few minutes…")
+        failed = await delete_existing(guild) if clean else []
+        await deploy(guild)
+        message = "✅ **Elmcreek deployment complete!** Assign members to their farm/division roles and test access with a non-admin account."
+        if failed:
+            message += "\n⚠️ Could not delete: " + ", ".join(failed)[:1500]
+        await report(interaction, message)
     except discord.Forbidden:
         # Log the refused call and the bot's permissions so the cause is visible.
-        me = interaction.guild.me
+        me = guild.me
         log.exception(
             "Deployment forbidden. Bot top role: %s. Bot permissions: %s",
             me.top_role.name,
             ", ".join(name for name, allowed in me.guild_permissions if allowed),
         )
-        await interaction.edit_original_response(
-            content="❌ I’m missing permissions. Give my bot role **Manage Roles**, **Manage Channels**, **View Channels**, and **Send Messages**, and move the bot role above the roles it needs to manage."
-        )
+        await report(interaction, "❌ I’m missing permissions. Check the bot console logs for the refused step, then run `/deploy_elmcreek` again.")
     except Exception:
         log.exception("Deployment failed")
-        await interaction.edit_original_response(
-            content="❌ Deployment stopped because of an error. Check the bot console logs, fix the issue, then run `/deploy_elmcreek` again. The setup is safe to rerun."
-        )
+        await report(interaction, "❌ Deployment stopped because of an error. Check the bot console logs, fix the issue, then run `/deploy_elmcreek` again.")
+    finally:
+        running.discard(guild.id)
+
+class PromptView(discord.ui.View):
+    def __init__(self, origin):
+        super().__init__(timeout=120)
+        self.origin = origin
+
+    async def interaction_check(self, interaction):
+        return interaction.user.id == self.origin.user.id
+
+    async def on_timeout(self):
+        await report(self.origin, "Timed out. Nothing was changed.")
+
+    async def cancel(self, interaction):
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled. Nothing was changed.", view=None)
+
+class ChoiceView(PromptView):
+    @discord.ui.button(label="Keep existing and deploy", style=discord.ButtonStyle.primary)
+    async def keep(self, interaction, button):
+        self.stop()
+        await interaction.response.defer()
+        await run_deployment(self.origin, clean=False)
+
+    @discord.ui.button(label="Delete existing first", style=discord.ButtonStyle.danger)
+    async def clean(self, interaction, button):
+        guild = interaction.guild
+        if not (interaction.user.id == guild.owner_id or interaction.user.guild_permissions.administrator):
+            await interaction.response.send_message("Only the server owner or an administrator can delete channels.", ephemeral=True)
+            return
+        missing = [name for name, needed in REQUIRED_PERMISSIONS
+                   if needed and not getattr(guild.me.guild_permissions, name)]
+        if missing:
+            await interaction.response.send_message("Nothing was deleted. I first need: " + ", ".join(missing), ephemeral=True)
+            return
+        self.stop()
+        await interaction.response.edit_message(
+            content=f"⚠️ **This permanently deletes {len(deletable(guild))} channels and categories, including all their messages.** It cannot be undone. Continue?",
+            view=ConfirmView(self.origin))
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def stop_button(self, interaction, button):
+        await self.cancel(interaction)
+
+class ConfirmView(PromptView):
+    @discord.ui.button(label="Yes, delete and deploy", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        self.stop()
+        await interaction.response.defer()
+        await run_deployment(self.origin, clean=True)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def stop_button(self, interaction, button):
+        await self.cancel(interaction)
+
+@bot.tree.command(name="deploy_elmcreek", description="Create or refresh the Elmcreek Farming Community layout.")
+@app_commands.guild_only()
+@app_commands.checks.has_permissions(manage_guild=True)
+async def deploy_elmcreek(interaction: discord.Interaction):
+    existing = deletable(interaction.guild)
+    if not existing:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await run_deployment(interaction, clean=False)
+        return
+    names = ", ".join(c.name for c in existing)
+    if len(names) > 1500:
+        names = names[:1500] + "…"
+    await interaction.response.send_message(
+        f"This server already has {len(existing)} channels and categories:\n{names}\n\n"
+        "Do you want to delete them for a clean community deployment? Roles are not deleted.",
+        view=ChoiceView(interaction), ephemeral=True)
 
 @deploy_elmcreek.error
 async def deploy_error(interaction: discord.Interaction, error):
