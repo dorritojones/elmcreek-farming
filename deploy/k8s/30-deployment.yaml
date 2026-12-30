@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: elmcreek-bot
+  namespace: elmcreek
+  labels:
+    app.kubernetes.io/name: elmcreek-bot
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # never two copies on one bot token
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: elmcreek-bot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: elmcreek-bot
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+      containers:
+        - name: elmcreek-bot
+          image: elmcreek-bot:local
+          imagePullPolicy: Never   # imported on the node, never pulled
+          envFrom:
+            - secretRef:
+                name: elmcreek-token
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
