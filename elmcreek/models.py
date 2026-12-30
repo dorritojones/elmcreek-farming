@@ -204,3 +204,45 @@ class Contract(Base):
         CheckConstraint("status IN ('open','accepted','completed','paid','cancelled')",
                         name="ck_contract_status"),
     )
+
+
+class Promotion(Base):
+    """A proposed move from Farm Worker to Senior Operator, for the manager to decide."""
+
+    __tablename__ = "promotions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    farm_id: Mapped[int] = mapped_column(ForeignKey("farms.id"), index=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    days: Mapped[int]
+    jobs: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    decided_at: Mapped[datetime | None]
+    decided_by: Mapped[int | None] = mapped_column(BigInteger)
+
+    __table_args__ = (
+        Index("uq_pending_promotion", "guild_id", "user_id", unique=True,
+              postgresql_where=text("status = 'pending'")),
+    )
+
+
+class Restriction(Base):
+    """A disciplinary restriction. It blocks promotion until lifted."""
+
+    __tablename__ = "restrictions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    created_by: Mapped[int] = mapped_column(BigInteger)
+    lifted_at: Mapped[datetime | None]
+    lifted_by: Mapped[int | None] = mapped_column(BigInteger)
+
+    __table_args__ = (
+        Index("uq_active_restriction", "guild_id", "user_id", unique=True,
+              postgresql_where=text("lifted_at IS NULL")),
+    )

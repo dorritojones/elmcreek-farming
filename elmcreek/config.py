@@ -22,3 +22,9 @@ def database_url():
 
 def flag(name):
     return os.getenv(name, "").lower() in ("1", "true", "yes")
+
+
+def promotion_rules():
+    """(days at the farm, paid contracts) needed to be proposed for Senior Operator."""
+    return (int(os.getenv("PROMOTION_MIN_DAYS", "14")),
+            int(os.getenv("PROMOTION_MIN_JOBS", "10")))

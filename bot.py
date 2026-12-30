@@ -356,6 +356,7 @@ class ElmcreekBot(commands.Bot):
             await self.load_extension("elmcreek.cogs.equipment")
             await self.load_extension("elmcreek.cogs.production")
             await self.load_extension("elmcreek.cogs.contracts")
+            await self.load_extension("elmcreek.cogs.promotions")
         else:
             log.warning("No database configured: only /deploy_elmcreek is available.")
         await self.tree.sync()

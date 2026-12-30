@@ -131,6 +131,9 @@ Run `/deploy_elmcreek` first so the roles exist.
 | `/contract accept`, `complete` | The working farm's manager, or administrators |
 | `/contract cancel` | The paying farm's manager while open; administrators until paid |
 | `/contract list` | Everyone in the server |
+| `/promotion status` | Yourself; farm managers and staff for others |
+| `/promotion pending`, `approve`, `reject` | The farm's manager, or administrators |
+| `/promotion restrict`, `unrestrict` | Moderators and administrators |
 | `/contract status`, `history` | The farms involved, or administrators |
 | `/quarry report`, `/sawmill report` | That farm's manager, its staff in that division, or administrators |
 | `/quarry stock`, `production` (and the same for `/sawmill`) | That farm's people, or administrators |
@@ -145,7 +148,13 @@ New members get Guest automatically only with `ENABLE_MEMBERS_INTENT=true` and
 The template's Farm Manager role is server-wide, so every manager can see every
 private farm channel. Records and commands are separated by farm.
 
-Not built yet: automated promotions.
+## Promotions
+
+Every hour the bot proposes Farm Workers for Senior Operator and messages their
+manager. A worker qualifies when they are verified, have no restriction, have 14
+days at the farm and have done 10 paid contracts for it. The manager decides.
+Change the numbers with `PROMOTION_MIN_DAYS` and `PROMOTION_MIN_JOBS` in
+`deploy/k8s/30-deployment.yaml`. `/farm promote` still works and skips these rules.
 
 Tests: `TEST_DATABASE_URL=postgresql+asyncpg://... pytest` against an empty
 database (it drops and recreates the tables).

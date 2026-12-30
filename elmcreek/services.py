@@ -3,11 +3,13 @@
 Every function runs inside the caller's transaction and raises Refused with a
 message that is safe to show to the member.
 """
-from sqlalchemy import func, or_, select, update
+from datetime import timedelta
+
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from .models import (AuditLog, Contract, Employment, Equipment, EquipmentOwnership, Farm,
+from .models import (AuditLog, Contract, Employment, Promotion, Restriction, Equipment, EquipmentOwnership, Farm,
                      FarmAccount, ProductionReport, Transaction, Verification, now)
 
 POSITIONS = ("worker", "senior", "contractor")
@@ -651,3 +653,133 @@ async def contract_history(session, guild_id, farm_id, actor_id, is_admin):
     return list(await session.scalars(select(Contract).where(or_(
         Contract.client_farm_id == farm.id, Contract.contractor_farm_id == farm.id
     )).order_by(Contract.id.desc()).limit(15)))
+
+
+# --- promotions -------------------------------------------------------------
+
+async def _restriction(session, guild_id, user_id):
+    return await session.scalar(select(Restriction).where(
+        Restriction.guild_id == guild_id, Restriction.user_id == user_id,
+        Restriction.lifted_at.is_(None)))
+
+
+async def restrict(session, guild_id, user_id, reason, actor_id, is_staff):
+    if not is_staff:
+        raise Refused("Only moderators and administrators can do that.")
+    if user_id == actor_id:
+        raise Refused("You can't restrict yourself.")
+    reason = " ".join(reason.split())
+    if not 1 <= len(reason) <= 200:
+        raise Refused("Give a reason of up to 200 characters.")
+    session.add(Restriction(guild_id=guild_id, user_id=user_id, reason=reason,
+                            created_by=actor_id))
+    await _flush(session, "That member is already restricted.")
+    audit(session, guild_id, actor_id, "member.restrict", user_id, detail=reason)
+
+
+async def unrestrict(session, guild_id, user_id, actor_id, is_staff):
+    if not is_staff or user_id == actor_id:
+        raise Refused("Another moderator or administrator has to do that.")
+    record = await _restriction(session, guild_id, user_id)
+    if record is None:
+        raise Refused("That member isn't restricted.")
+    record.lifted_at, record.lifted_by = now(), actor_id
+    audit(session, guild_id, actor_id, "member.unrestrict", user_id)
+
+
+async def progress(session, guild_id, user_id):
+    """What a member has towards promotion, or None if they have no job."""
+    job = await current_employment(session, guild_id, user_id)
+    if job is None:
+        return None
+    rows = await session.scalars(select(Employment).where(
+        Employment.farm_id == job.farm_id, Employment.user_id == user_id))
+    worked = sum(((r.ended_at or now()) - r.started_at for r in rows), timedelta())
+    jobs = await session.scalar(select(func.count()).select_from(Contract).where(
+        Contract.guild_id == guild_id, Contract.contractor_farm_id == job.farm_id,
+        Contract.worker_id == user_id, Contract.status == "paid"))
+    record = await get_verification(session, guild_id, user_id)
+    return {"job": job, "days": worked.days, "jobs": jobs,
+            "verified": record is not None and record.status == "approved",
+            "restricted": await _restriction(session, guild_id, user_id) is not None}
+
+
+def _eligible(p, min_days, min_jobs):
+    return bool(p and p["job"].position == "worker" and p["verified"] and not p["restricted"]
+                and p["days"] >= min_days and p["jobs"] >= min_jobs)
+
+
+async def scan_promotions(session, guild_id, min_days, min_jobs):
+    """Expire proposals that no longer qualify, then add new ones. Returns the new ones.
+
+    A rejected member isn't proposed again for another min_days.
+    """
+    pending = await session.scalars(select(Promotion).where(
+        Promotion.guild_id == guild_id, Promotion.status == "pending").with_for_update())
+    for old in pending:
+        p = await progress(session, guild_id, old.user_id)
+        if not _eligible(p, min_days, min_jobs) or p["job"].farm_id != old.farm_id:
+            old.status, old.decided_at = "expired", now()
+    await session.flush()
+    workers = list(await session.scalars(select(Employment).where(
+        Employment.guild_id == guild_id, Employment.ended_at.is_(None),
+        Employment.position == "worker")))
+    created = []
+    for worker in workers:
+        p = await progress(session, guild_id, worker.user_id)
+        if not _eligible(p, min_days, min_jobs):
+            continue
+        rejected = await session.scalar(select(Promotion.id).where(
+            Promotion.guild_id == guild_id, Promotion.user_id == worker.user_id,
+            Promotion.farm_id == worker.farm_id, Promotion.status == "rejected",
+            Promotion.decided_at > now() - timedelta(days=min_days)).limit(1))
+        if rejected:
+            continue
+        new_id = await session.scalar(insert(Promotion).values(
+            guild_id=guild_id, farm_id=worker.farm_id, user_id=worker.user_id,
+            status="pending", days=p["days"], jobs=p["jobs"], created_at=now()
+        ).on_conflict_do_nothing(
+            index_elements=["guild_id", "user_id"], index_where=text("status = 'pending'")
+        ).returning(Promotion.id))
+        if new_id:
+            created.append(await session.get(Promotion, new_id))
+    return created
+
+
+async def pending_promotions(session, guild_id, actor_id, is_admin):
+    query = select(Promotion).where(
+        Promotion.guild_id == guild_id, Promotion.status == "pending")
+    if not is_admin:
+        job = await current_employment(session, guild_id, actor_id)
+        if not job or job.position != "manager":
+            raise Refused("Only farm managers and administrators can see proposals.")
+        query = query.where(Promotion.farm_id == job.farm_id)
+    return list(await session.scalars(query.order_by(Promotion.id).limit(20)))
+
+
+async def decide_promotion(session, guild_id, promotion_id, approve, actor_id, is_admin, rules):
+    """Return (proposal, the job before promotion or None)."""
+    query = select(Promotion).where(
+        Promotion.id == promotion_id, Promotion.guild_id == guild_id)
+    proposal = await session.scalar(query)
+    if proposal is None:
+        raise Refused("No promotion proposal with that ID.")
+    await _managed_farm(session, guild_id, proposal.farm_id, actor_id, is_admin)
+    proposal = await session.scalar(query.with_for_update().execution_options(
+        populate_existing=True))
+    if proposal.status != "pending":
+        raise Refused(f"That proposal is already {proposal.status}.")
+    if proposal.user_id == actor_id:
+        raise Refused("You can't decide your own promotion.")
+    old = None
+    if approve:
+        p = await progress(session, guild_id, proposal.user_id)
+        if not _eligible(p, *rules) or p["job"].farm_id != proposal.farm_id:
+            raise Refused("They no longer qualify. Reject the proposal.")
+        old = await promote(session, guild_id, proposal.farm_id, proposal.user_id, actor_id,
+                            is_admin, "senior", None)
+    proposal.status = "approved" if approve else "rejected"
+    proposal.decided_at, proposal.decided_by = now(), actor_id
+    audit(session, guild_id, actor_id, f"promotion.{proposal.status}", proposal.user_id,
+          proposal.farm_id, f"#{proposal.id}")
+    return proposal, old
