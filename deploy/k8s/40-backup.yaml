@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: elmcreek-backups
+  namespace: discord-bots
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: elmcreek-backup
+  namespace: discord-bots
+spec:
+  schedule: "17 9 * * *"   # UTC
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+          containers:
+            - name: backup
+              image: docker.io/library/postgres:16
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: elmcreek-db
+                      key: password
+              command: ["bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  cd /backups
+                  f="elmcreek-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  pg_dump -h elmcreek-postgres -U elmcreek -d elmcreek -Fc -f "$f.part"
+                  mv "$f.part" "$f"
+                  # keep the newest 14
+                  ls -1t elmcreek-*.dump | tail -n +15 | xargs -r rm --
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: elmcreek-backups

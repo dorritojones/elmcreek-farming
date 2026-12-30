@@ -110,3 +110,28 @@ The user running the command must have **Manage Server** permission.
 This is a starter deployment tool, not a full moderation or economy bot. It does not track in-game money, inventory, machinery, employee hours, or production. Those can be added as separate modules.
 
 The script matches channels and roles by exact name. If you rename an item after deployment, a later run may create a second item with the original template name. Back up or review your server before rerunning after substantial manual customization.
+
+## Farm management (needs PostgreSQL)
+
+Run `/deploy_elmcreek` first so the roles exist.
+
+| Command | Who |
+|---|---|
+| `/verify` | Anyone: asks to be verified |
+| `/verification panel`, `pending`, `approve`, `deny` | Moderators and administrators |
+| `/farm create`, `setmanager` | Administrators |
+| `/farm hire`, `promote`, `fire`, `close` | That farm's manager, or administrators |
+| `/farm employees` | That farm's people, or administrators |
+| `/farm list`, `info` | Everyone in the server |
+
+New members get Guest automatically only with `ENABLE_MEMBERS_INTENT=true` and
+**Server Members Intent** turned on in the Developer Portal.
+
+The template's Farm Manager role is server-wide, so every manager can see every
+private farm channel. Records and commands are separated by farm.
+
+Not built yet: banking, equipment, production reports, contracts, automated
+promotions.
+
+Tests: `TEST_DATABASE_URL=postgresql+asyncpg://... pytest` against an empty
+database (it drops and recreates the tables).

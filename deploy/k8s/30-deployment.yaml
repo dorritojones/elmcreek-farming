@@ -21,10 +21,40 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
+      initContainers:
+        # Waits for the database, then applies any new migrations.
+        - name: migrate
+          image: elmcreek-bot:local
+          imagePullPolicy: Never
+          command: ["sh", "-c", "until alembic upgrade head; do sleep 5; done"]
+          env:
+            - name: DB_HOST
+              value: elmcreek-postgres
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: elmcreek-db
+                  key: password
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
       containers:
         - name: elmcreek-bot
           image: elmcreek-bot:local
           imagePullPolicy: Never   # imported on the node, never pulled
+          env:
+            - name: DB_HOST
+              value: elmcreek-postgres
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: elmcreek-db
+                  key: password
+            # Set to "true" after enabling Server Members Intent in the Developer Portal.
+            - name: ENABLE_MEMBERS_INTENT
+              value: "false"
           envFrom:
             - secretRef:
                 name: elmcreek-token

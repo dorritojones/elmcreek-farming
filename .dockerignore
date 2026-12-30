@@ -6,3 +6,6 @@ __pycache__/
 deploy/
 docs/
 README.md
+tests/
+pytest.ini
+requirements-dev.txt

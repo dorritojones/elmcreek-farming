@@ -8,7 +8,9 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY bot.py ./
+COPY bot.py alembic.ini ./
+COPY elmcreek ./elmcreek
+COPY migrations ./migrations
 
 RUN useradd --system --uid 1001 elmcreek
 USER elmcreek

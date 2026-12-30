@@ -5,6 +5,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from elmcreek import config
 
 load_dotenv()
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
@@ -14,6 +17,9 @@ log = logging.getLogger("elmcreek")
 
 intents = discord.Intents.none()
 intents.guilds = True
+# Needed to give new members the Guest role. It must also be turned on in the
+# Developer Portal, or Discord refuses the login.
+intents.members = config.flag("ENABLE_MEMBERS_INTENT")
 
 ROLE_DEFS = [
     ("👑 Server Owner", discord.Colour.gold(), []),
@@ -340,6 +346,14 @@ async def deploy(guild):
 
 class ElmcreekBot(commands.Bot):
     async def setup_hook(self):
+        url = config.database_url()
+        if url:
+            self.engine = create_async_engine(url, pool_pre_ping=True)
+            self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+            await self.load_extension("elmcreek.cogs.verification")
+            await self.load_extension("elmcreek.cogs.farms")
+        else:
+            log.warning("No database configured: only /deploy_elmcreek is available.")
         await self.tree.sync()
 
 bot = ElmcreekBot(command_prefix="!", intents=intents)
