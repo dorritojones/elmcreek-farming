@@ -1,6 +1,4 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: elmcreek
-  labels:
-    app.kubernetes.io/name: elmcreek-bot
+  name: discord-bots

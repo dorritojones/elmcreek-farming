@@ -67,7 +67,14 @@ async def ensure_role(guild, name, colour, permissions):
 def ow(**kwargs):
     return discord.PermissionOverwrite(**kwargs)
 
+def with_bot(guild, overwrites):
+    # Keep the bot able to see and manage what it hides from @everyone.
+    return {**overwrites, guild.me: ow(
+        view_channel=True, connect=True, manage_channels=True
+    )}
+
 async def ensure_category(guild, name, overwrites):
+    overwrites = with_bot(guild, overwrites)
     category = discord.utils.get(guild.categories, name=name)
     if category is None:
         category = await guild.create_category(
@@ -80,6 +87,8 @@ async def ensure_category(guild, name, overwrites):
     return category
 
 async def ensure_text(guild, category, name, overwrites=None, topic=None):
+    # discord.py rejects overwrites=None, so fall back to the category's.
+    overwrites = with_bot(guild, category.overwrites if overwrites is None else overwrites)
     channel = discord.utils.get(guild.text_channels, name=name)
     if channel is None:
         await guild.create_text_channel(
@@ -89,12 +98,14 @@ async def ensure_text(guild, category, name, overwrites=None, topic=None):
     else:
         await channel.edit(
             category=category,
-            overwrites=overwrites if overwrites is not None else category.overwrites,
+            overwrites=overwrites,
             topic=topic,
             reason="Elmcreek channel refresh"
         )
 
 async def ensure_voice(guild, category, name, overwrites=None):
+    # discord.py rejects overwrites=None, so fall back to the category's.
+    overwrites = with_bot(guild, category.overwrites if overwrites is None else overwrites)
     channel = discord.utils.get(guild.voice_channels, name=name)
     if channel is None:
         await guild.create_voice_channel(
@@ -104,7 +115,7 @@ async def ensure_voice(guild, category, name, overwrites=None):
     else:
         await channel.edit(
             category=category,
-            overwrites=overwrites if overwrites is not None else category.overwrites,
+            overwrites=overwrites,
             reason="Elmcreek voice refresh"
         )
 
