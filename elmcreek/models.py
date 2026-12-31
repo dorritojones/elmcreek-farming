@@ -246,3 +246,16 @@ class Restriction(Base):
         Index("uq_active_restriction", "guild_id", "user_id", unique=True,
               postgresql_where=text("lifted_at IS NULL")),
     )
+
+
+class GuildSettings(Base):
+    """Per Discord server configuration."""
+
+    __tablename__ = "guild_settings"
+
+    guild_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    dedicated: Mapped[bool] = mapped_column(default=False)
+    # Contains the feed's access code, so never show or log it.
+    stats_url: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(default=now)
+    updated_by: Mapped[int] = mapped_column(BigInteger)

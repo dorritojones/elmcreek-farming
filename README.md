@@ -133,6 +133,8 @@ Run `/deploy_elmcreek` first so the roles exist.
 | `/contract accept`, `complete` | The working farm's manager, or administrators |
 | `/contract cancel` | The paying farm's manager while open; administrators until paid |
 | `/contract list` | Everyone in the server |
+| `/server setup`, `settings` | Administrators |
+| `/server status` | Everyone in the server |
 | `/promotion status` | Yourself; farm managers and staff for others |
 | `/promotion pending`, `approve`, `reject` | The farm's manager, or administrators |
 | `/promotion restrict`, `unrestrict` | Moderators and administrators |
@@ -149,6 +151,15 @@ New members get Guest automatically only with `ENABLE_MEMBERS_INTENT=true` and
 
 The template's Farm Manager role is server-wide, so every manager can see every
 private farm channel. Records and commands are separated by farm.
+
+## Dedicated server
+
+Each Discord server chooses with `/server setup`. With `No dedicated server`
+(the default) everything else works as before. With `Dedicated server`, give the
+stats link from the game server's web panel
+(`.../feed/dedicated-server-stats.xml?code=...`). The bot must be able to reach
+that address. The link is stored in the database and in its backups, and the bot
+never shows it.
 
 ## Promotions
 

@@ -34,6 +34,7 @@ WHO = {
     "promotion status": "yourself; manager and staff for others",
     "promotion pending": MANAGER, "promotion approve": MANAGER, "promotion reject": MANAGER,
     "promotion restrict": STAFF, "promotion unrestrict": STAFF,
+    "server setup": ADMINS, "server settings": ADMINS, "server status": EVERYONE,
 }
 
 INTRO = ("**New here?** Run `/verify`, wait for approval, then a farm manager can hire you.\n"
@@ -46,7 +47,7 @@ CHANNEL = "elm-creek-bot-help"
 OLD_CHANNEL = "help"
 TITLE = "# Elmcreek commands"
 ORDER = ("general", "verification", "farm", "bank", "equipment", "quarry", "sawmill",
-         "contract", "promotion")
+         "contract", "promotion", "server")
 
 # What to type after each command. tests/test_help.py checks names against the commands.
 EXAMPLES = {
@@ -81,6 +82,9 @@ EXAMPLES = {
     "promotion approve": "promotion_id:2", "promotion reject": "promotion_id:2",
     "promotion restrict": "member:@Sam reason:Missed two shifts",
     "promotion unrestrict": "member:@Sam",
+    "server setup": ("mode:Dedicated server stats_url:"
+                     "http://203.0.113.5:8080/feed/dedicated-server-stats.xml?code=YOURCODE"),
+    "server settings": "", "server status": "",
 }
 
 

@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from .models import (AuditLog, Contract, Employment, Promotion, Restriction, Equipment, EquipmentOwnership, Farm,
+from .models import (AuditLog, Contract, Employment, GuildSettings, Promotion, Restriction, Equipment, EquipmentOwnership, Farm,
                      FarmAccount, ProductionReport, Transaction, Verification, now)
 
 POSITIONS = ("worker", "senior", "contractor")
@@ -783,3 +783,27 @@ async def decide_promotion(session, guild_id, promotion_id, approve, actor_id, i
     audit(session, guild_id, actor_id, f"promotion.{proposal.status}", proposal.user_id,
           proposal.farm_id, f"#{proposal.id}")
     return proposal, old
+
+
+# --- server settings --------------------------------------------------------
+
+async def get_settings(session, guild_id):
+    return await session.get(GuildSettings, guild_id)
+
+
+async def set_server_mode(session, guild_id, dedicated, stats_url, actor_id, is_admin):
+    """A new link replaces the saved one. Turning dedicated off forgets it."""
+    if not is_admin:
+        raise Refused("Only an administrator can change the server settings.")
+    await session.execute(insert(GuildSettings).values(
+        guild_id=guild_id, dedicated=False, updated_at=now(), updated_by=actor_id
+    ).on_conflict_do_nothing())
+    settings = await session.get(GuildSettings, guild_id, with_for_update=True,
+                                 populate_existing=True)
+    settings.stats_url = (stats_url or settings.stats_url) if dedicated else None
+    if dedicated and not settings.stats_url:
+        raise Refused("Give the server's stats link in `stats_url`.")
+    settings.dedicated, settings.updated_at, settings.updated_by = dedicated, now(), actor_id
+    audit(session, guild_id, actor_id, "server.setup",
+          detail="dedicated" if dedicated else "none")
+    return settings

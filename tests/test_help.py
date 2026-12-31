@@ -8,7 +8,7 @@ from discord.ext import commands
 from elmcreek.cogs.help import EXAMPLES, WHO, build, messages, publish
 
 COGS = ("verification", "farms", "bank", "equipment", "production", "contracts",
-        "promotions", "help")
+        "promotions", "server", "help")
 
 
 class Me:
