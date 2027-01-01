@@ -13,7 +13,7 @@ MANAGER, TEAM, PAYER, WORKER = "manager", "farm team", "paying manager", "workin
 WHO = {
     "help": EVERYONE,
     "helpchannel": "Manage Server",
-    "deploy_elmcreek": "Manage Server",
+    "deploy-elmcreek": "Manage Server",
     "verify": EVERYONE,
     "verification approve": STAFF, "verification deny": STAFF,
     "verification pending": STAFF, "verification panel": STAFF,
@@ -51,7 +51,7 @@ ORDER = ("general", "verification", "farm", "bank", "equipment", "quarry", "sawm
 
 # What to type after each command. tests/test_help.py checks names against the commands.
 EXAMPLES = {
-    "help": "", "helpchannel": "", "deploy_elmcreek": "", "verify": "",
+    "help": "", "helpchannel": "", "deploy-elmcreek": "", "verify": "",
     "verification approve": "member:@Sam", "verification deny": "member:@Sam",
     "verification pending": "", "verification panel": "",
     "farm create": "name:North Field Farm manager:@Alex", "farm list": "",

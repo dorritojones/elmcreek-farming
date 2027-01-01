@@ -31,7 +31,7 @@ def test_help_lists_every_command_and_fits_discord():
         for name in COGS:
             await bot.unload_extension(f"elmcreek.cogs.{name}")
         # deploy_elmcreek is defined in bot.py, outside the cogs
-        assert names == set(WHO) - {"deploy_elmcreek"}
+        assert names == set(WHO) - {"deploy-elmcreek"}
         assert all(len(f.value) <= 1024 for f in embed.fields), [
             (f.name, len(f.value)) for f in embed.fields]
         assert len(embed) <= 6000 and len(embed.fields) <= 25
@@ -40,7 +40,7 @@ def test_help_lists_every_command_and_fits_discord():
 
 
 def check_messages(found, names):
-    assert names == set(EXAMPLES) - {"deploy_elmcreek"}
+    assert names == set(EXAMPLES) - {"deploy-elmcreek"}
     for top in found:
         for command in getattr(top, "commands", [top]):
             used = set(re.findall(r"(?:^| )(\w+):", EXAMPLES[command.qualified_name]))

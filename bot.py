@@ -360,7 +360,7 @@ class ElmcreekBot(commands.Bot):
             await self.load_extension("elmcreek.cogs.promotions")
             await self.load_extension("elmcreek.cogs.server")
         else:
-            log.warning("No database configured: only /deploy_elmcreek is available.")
+            log.warning("No database configured: only /deploy-elmcreek is available.")
         await self.tree.sync()
 
 bot = ElmcreekBot(command_prefix="!", intents=intents)
@@ -459,10 +459,10 @@ async def run_deployment(interaction, clean, names):
             me.top_role.name,
             ", ".join(name for name, allowed in me.guild_permissions if allowed),
         )
-        await report(interaction, "❌ I’m missing permissions. Check the bot console logs for the refused step, then run `/deploy_elmcreek` again.")
+        await report(interaction, "❌ I’m missing permissions. Check the bot console logs for the refused step, then run `/deploy-elmcreek` again.")
     except Exception:
         log.exception("Deployment failed")
-        await report(interaction, "❌ Deployment stopped because of an error. Check the bot console logs, fix the issue, then run `/deploy_elmcreek` again.")
+        await report(interaction, "❌ Deployment stopped because of an error. Check the bot console logs, fix the issue, then run `/deploy-elmcreek` again.")
     finally:
         running.discard(guild.id)
 
@@ -551,11 +551,11 @@ class NamesModal(discord.ui.Modal, title="Name your community"):
                                  naming.clean(self.quarry.value, "quarry"))
         except services.Refused as error:
             await interaction.response.send_message(
-                f"❌ {error}. Nothing was changed. Run `/deploy_elmcreek` again.", ephemeral=True)
+                f"❌ {error}. Nothing was changed. Run `/deploy-elmcreek` again.", ephemeral=True)
             return
         await start_deployment(interaction, names)
 
-@bot.tree.command(name="deploy_elmcreek", description="Create or refresh the farming community layout.")
+@bot.tree.command(name="deploy-elmcreek", description="Create or refresh the farming community layout.")
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
 async def deploy_elmcreek(interaction: discord.Interaction):

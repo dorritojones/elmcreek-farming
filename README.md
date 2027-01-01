@@ -13,7 +13,7 @@ A Discord bot that builds the FS25 Elmcreek Farming Community layout in an exist
 
 If the server already has channels, the command asks whether to keep them or delete them first. Deleting needs the server owner or an administrator, asks for a second confirmation, and permanently removes messages. Roles are never deleted.
 
-The `/deploy_elmcreek` command is safe to rerun: it reuses matching role/channel names and refreshes the category and configured channel permissions.
+The `/deploy-elmcreek` command is safe to rerun: it reuses matching role/channel names and refreshes the category and configured channel permissions.
 
 ## Requirements
 
@@ -89,7 +89,7 @@ python bot.py
 After the bot logs in and syncs its slash command, go to your server and run:
 
 ```text
-/deploy_elmcreek
+/deploy-elmcreek
 ```
 
 The user running the command must have **Manage Server** permission.
@@ -113,7 +113,7 @@ The script matches channels and roles by exact name. If you rename an item after
 
 ## Farm management (needs PostgreSQL)
 
-Run `/deploy_elmcreek` first so the roles exist.
+Run `/deploy-elmcreek` first so the roles exist.
 
 | Command | Who |
 |---|---|
@@ -123,7 +123,7 @@ Run `/deploy_elmcreek` first so the roles exist.
 | `/farm hire`, `promote`, `fire`, `close` | That farm's manager, or administrators |
 | `/farm employees` | That farm's people, or administrators |
 | `/help` | Everyone; lists every command and who can use it |
-| `/helpchannel` | Manage Server; creates or updates `#elm-creek-bot-help`, one message per command. `/deploy_elmcreek` does this too |
+| `/helpchannel` | Manage Server; creates or updates `#elm-creek-bot-help`, one message per command. `/deploy-elmcreek` does this too |
 | `/farm list`, `info` | Everyone in the server |
 | `/bank deposit` | Administrators (it creates new money) |
 | `/bank balance`, `withdraw`, `transfer`, `history`, `statement` | That farm's manager, or administrators |
@@ -163,7 +163,7 @@ never shows it.
 
 ## Farm and quarry names
 
-`/deploy_elmcreek` first opens a pop-up with the farm and quarry names. The farm
+`/deploy-elmcreek` first opens a pop-up with the farm and quarry names. The farm
 name is used for the sawmill category, the main farm voice channel and the
 welcome channel; the quarry name for the quarry category. Running it again with
 new names renames those channels. The names are saved per Discord server.
