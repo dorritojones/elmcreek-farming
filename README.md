@@ -161,6 +161,13 @@ stats link from the game server's web panel
 that address. The link is stored in the database and in its backups, and the bot
 never shows it.
 
+## Farm and quarry names
+
+`/deploy_elmcreek` first opens a pop-up with the farm and quarry names. The farm
+name is used for the sawmill category, the main farm voice channel and the
+welcome channel; the quarry name for the quarry category. Running it again with
+new names renames those channels. The names are saved per Discord server.
+
 ## Promotions
 
 Every hour the bot proposes Farm Workers for Senior Operator and messages their

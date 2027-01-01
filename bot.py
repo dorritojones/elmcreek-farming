@@ -7,7 +7,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from elmcreek import config
+from elmcreek import config, naming, services
 
 load_dotenv()
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
@@ -128,7 +128,7 @@ async def ensure_voice(guild, category, name, overwrites=None):
             reason="Elmcreek voice refresh"
         )
 
-async def deploy(guild):
+async def deploy(guild, names):
     roles = {}
     for name, colour, perms in ROLE_DEFS:
         roles[name] = await ensure_role(guild, name, colour, perms)
@@ -159,7 +159,7 @@ async def deploy(guild):
     welcome_ow[guest] = ow(view_channel=True, read_message_history=True, send_messages=True)
     welcome = await ensure_category(guild, "🌾 WELCOME CENTER", welcome_ow)
     welcome_channels = [
-        ("👋│welcome", "Welcome to the Elmcreek Farming Community."),
+        ("👋│welcome", names.welcome_topic),
         ("📜│server-rules", "Community rules. Read before participating."),
         ("📢│announcements", "Official community announcements."),
         ("🚜│introduce-yourself", "Introduce yourself and your farming interests."),
@@ -223,11 +223,11 @@ async def deploy(guild):
             "🐄│cattle-farm", "🐖│pig-farm", "🐑│sheep-farm", "🐔│chicken-farm",
             "🐎│horse-farm", "🌾│animal-feed", "🥛│milk-production"
         ], "🐄 Livestock Operations"),
-        ("⛏️ ELM CREEK ROCK QUARRY", [
+        (names.quarry_category, [
             "⛏️│quarry-management", "🚜│rock-excavation", "🚛│stone-transport",
             "🪨│rock-crushing", "📦│stone-production", "💰│quarry-sales"
         ], "⛏️ Quarry Operations"),
-        ("🌲 ELM CREEK SAWMILL", [
+        (names.sawmill_category, [
             "🌲│logging-operations", "🪓│tree-cutting", "🚛│log-transport",
             "🏭│sawmill-production", "🪵│lumber-sales", "🌳│tree-planting"
         ], "🌲 Sawmill Operations"),
@@ -323,7 +323,7 @@ async def deploy(guild):
     }
     voice = await ensure_category(guild, "🔊 VOICE CHANNELS", voice_ow)
     for name in [
-        "🎙️│Elmcreek-Main-Farm", "🚜│Field-Operations", "🐄│Livestock-Crew",
+        names.main_voice, "🚜│Field-Operations", "🐄│Livestock-Crew",
         "⛏️│Quarry-Crew", "🌲│Sawmill-Crew", "🚛│Transportation-Crew", "💤│AFK"
     ]:
         await ensure_voice(guild, voice, name)
@@ -409,18 +409,45 @@ async def report(interaction, content):
         except discord.HTTPException:
             log.warning("Could not report to %s: %s", interaction.user, content)
 
-async def run_deployment(interaction, clean):
+async def saved_names(client, guild_id):
+    if not hasattr(client, "sessions"):  # no database
+        return naming.Names()
+    async with client.sessions() as session:
+        found = await services.get_settings(session, guild_id)
+    if found is None:
+        return naming.Names()
+    return naming.Names(found.farm_name or naming.DEFAULT_FARM,
+                        found.quarry_name or naming.DEFAULT_QUARRY)
+
+async def apply_names(interaction, names):
+    """Rename what an earlier deployment made, so a new name doesn't add duplicates."""
+    guild, client = interaction.guild, interaction.client
+    old = await saved_names(client, guild.id)
+    for channels, attribute in ((guild.categories, "quarry_category"),
+                                (guild.categories, "sawmill_category"),
+                                (guild.voice_channels, "main_voice")):
+        before, after = getattr(old, attribute), getattr(names, attribute)
+        channel = discord.utils.get(channels, name=before)
+        if before != after and channel and not discord.utils.get(channels, name=after):
+            await channel.edit(name=after, reason="Elmcreek rename")
+    if hasattr(client, "sessions"):
+        async with client.sessions.begin() as session:
+            await services.set_names(session, guild.id, names.farm, names.quarry,
+                                     interaction.user.id)
+
+async def run_deployment(interaction, clean, names):
     guild = interaction.guild
     if guild.id in running:
         await report(interaction, "A deployment is already running in this server.")
         return
     running.add(guild.id)
     try:
-        await report(interaction, "🚜 Elmcreek deployment started. This can take a few minutes…")
+        await report(interaction, f"🚜 {names.farm} deployment started. This can take a few minutes…")
         failed = await delete_existing(guild) if clean else []
-        await deploy(guild)
+        await apply_names(interaction, names)
+        await deploy(guild, names)
         await interaction.client.get_cog("Help").publish(guild)
-        message = "✅ **Elmcreek deployment complete!** Assign members to their farm/division roles and test access with a non-admin account."
+        message = f"✅ **{names.farm} deployment complete!** Assign members to their farm/division roles and test access with a non-admin account."
         if failed:
             message += "\n⚠️ Could not delete: " + ", ".join(failed)[:1500]
         await report(interaction, message)
@@ -440,9 +467,10 @@ async def run_deployment(interaction, clean):
         running.discard(guild.id)
 
 class PromptView(discord.ui.View):
-    def __init__(self, origin):
+    def __init__(self, origin, names):
         super().__init__(timeout=120)
         self.origin = origin
+        self.names = names
 
     async def interaction_check(self, interaction):
         return interaction.user.id == self.origin.user.id
@@ -459,7 +487,7 @@ class ChoiceView(PromptView):
     async def keep(self, interaction, button):
         self.stop()
         await interaction.response.defer()
-        await run_deployment(self.origin, clean=False)
+        await run_deployment(self.origin, False, self.names)
 
     @discord.ui.button(label="Delete existing first", style=discord.ButtonStyle.danger)
     async def clean(self, interaction, button):
@@ -475,7 +503,7 @@ class ChoiceView(PromptView):
         self.stop()
         await interaction.response.edit_message(
             content=f"⚠️ **This permanently deletes {len(deletable(guild))} channels and categories, including all their messages.** It cannot be undone. Continue?",
-            view=ConfirmView(self.origin))
+            view=ConfirmView(self.origin, self.names))
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def stop_button(self, interaction, button):
@@ -486,28 +514,54 @@ class ConfirmView(PromptView):
     async def confirm(self, interaction, button):
         self.stop()
         await interaction.response.defer()
-        await run_deployment(self.origin, clean=True)
+        await run_deployment(self.origin, True, self.names)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def stop_button(self, interaction, button):
         await self.cancel(interaction)
 
-@bot.tree.command(name="deploy_elmcreek", description="Create or refresh the Elmcreek Farming Community layout.")
-@app_commands.guild_only()
-@app_commands.checks.has_permissions(manage_guild=True)
-async def deploy_elmcreek(interaction: discord.Interaction):
+async def start_deployment(interaction, names):
+    """Ask what to do with existing channels, or deploy straight away."""
     existing = deletable(interaction.guild)
     if not existing:
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await run_deployment(interaction, clean=False)
+        await run_deployment(interaction, False, names)
         return
-    names = ", ".join(c.name for c in existing)
-    if len(names) > 1500:
-        names = names[:1500] + "…"
+    listed = ", ".join(c.name for c in existing)
+    if len(listed) > 1500:
+        listed = listed[:1500] + "…"
     await interaction.response.send_message(
-        f"This server already has {len(existing)} channels and categories:\n{names}\n\n"
+        f"This server already has {len(existing)} channels and categories:\n{listed}\n\n"
         "Do you want to delete them for a clean community deployment? Roles are not deleted.",
-        view=ChoiceView(interaction), ephemeral=True)
+        view=ChoiceView(interaction, names), ephemeral=True)
+
+class NamesModal(discord.ui.Modal, title="Name your community"):
+    def __init__(self, current):
+        super().__init__(timeout=600)
+        self.farm = discord.ui.TextInput(
+            label="Farm name", default=current.farm, min_length=2, max_length=30)
+        self.quarry = discord.ui.TextInput(
+            label="Quarry name", default=current.quarry, min_length=2, max_length=30)
+        self.add_item(self.farm)
+        self.add_item(self.quarry)
+
+    async def on_submit(self, interaction):
+        try:
+            names = naming.Names(naming.clean(self.farm.value, "farm"),
+                                 naming.clean(self.quarry.value, "quarry"))
+        except services.Refused as error:
+            await interaction.response.send_message(
+                f"❌ {error}. Nothing was changed. Run `/deploy_elmcreek` again.", ephemeral=True)
+            return
+        await start_deployment(interaction, names)
+
+@bot.tree.command(name="deploy_elmcreek", description="Create or refresh the farming community layout.")
+@app_commands.guild_only()
+@app_commands.checks.has_permissions(manage_guild=True)
+async def deploy_elmcreek(interaction: discord.Interaction):
+    # The pop-up has to be the first response, so it comes before anything else.
+    await interaction.response.send_modal(
+        NamesModal(await saved_names(interaction.client, interaction.guild_id)))
 
 @deploy_elmcreek.error
 async def deploy_error(interaction: discord.Interaction, error):

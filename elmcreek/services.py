@@ -807,3 +807,13 @@ async def set_server_mode(session, guild_id, dedicated, stats_url, actor_id, is_
     audit(session, guild_id, actor_id, "server.setup",
           detail="dedicated" if dedicated else "none")
     return settings
+
+
+async def set_names(session, guild_id, farm_name, quarry_name, actor_id):
+    """Remember the names the server layout was deployed with."""
+    values = {"farm_name": farm_name, "quarry_name": quarry_name,
+              "updated_at": now(), "updated_by": actor_id}
+    await session.execute(insert(GuildSettings).values(
+        guild_id=guild_id, dedicated=False, **values
+    ).on_conflict_do_update(index_elements=["guild_id"], set_=values))
+    audit(session, guild_id, actor_id, "server.names", detail=f"{farm_name} / {quarry_name}")

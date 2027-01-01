@@ -257,5 +257,7 @@ class GuildSettings(Base):
     dedicated: Mapped[bool] = mapped_column(default=False)
     # Contains the feed's access code, so never show or log it.
     stats_url: Mapped[str | None] = mapped_column(String(300))
+    farm_name: Mapped[str | None] = mapped_column(String(30))
+    quarry_name: Mapped[str | None] = mapped_column(String(30))
     updated_at: Mapped[datetime] = mapped_column(default=now)
     updated_by: Mapped[int] = mapped_column(BigInteger)
